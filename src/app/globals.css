@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@plugin "daisyui" {
+  themes: light --default;
+}
+
+@plugin "daisyui/theme" {
+  name: "light";
+  default: true;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #f4f0e7;
+  --color-base-300: #d7ddd8;
+  --color-base-content: #17251e;
+  --color-primary: #245f46;
+  --color-primary-content: #ffffff;
+  --color-secondary: #e6ef79;
+  --color-secondary-content: #17251e;
+  --color-error: #a6332b;
+  --radius-selector: 1rem;
+  --radius-field: 0.875rem;
+  --radius-box: 1.5rem;
+}
+
+@theme {
+  --font-sans: Arial, Helvetica, sans-serif;
+}
+
+@layer base {
+  button {
+    touch-action: manipulation;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}
