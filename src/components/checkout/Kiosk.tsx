@@ -13,7 +13,7 @@ export default function Kiosk() {
     return (
       <SuccessStep
         orderId={checkout.orderId}
-        total={checkout.total}
+        total={checkout.completedTotal}
         onRestart={checkout.startNewOrder}
       />
     );
@@ -39,10 +39,18 @@ export default function Kiosk() {
         lines={checkout.lines}
         itemCount={checkout.itemCount}
         subtotal={checkout.subtotal}
+        discount={checkout.discount}
         tax={checkout.tax}
         total={checkout.total}
+        promoCode={checkout.promoCode}
+        promo={checkout.promo}
+        promoError={checkout.promoError}
+        checkingPromo={checkout.checkingPromo}
         onBack={() => checkout.setStep("selection")}
         onPayment={() => checkout.setStep("payment")}
+        onPromoCodeChange={checkout.setPromoCode}
+        onApplyPromo={checkout.applyPromo}
+        onRemovePromo={checkout.removePromo}
         onQuantityChange={checkout.changeQuantity}
         onRemove={checkout.removeItem}
       />

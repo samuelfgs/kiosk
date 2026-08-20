@@ -30,3 +30,15 @@ ON CONFLICT (id) DO UPDATE SET
   available = EXCLUDED.available,
   sort_order = EXCLUDED.sort_order,
   updated_at = NOW();
+
+INSERT INTO promo_codes (
+  code, discount_type, discount_value, valid_from, valid_to
+)
+VALUES
+  ('WELCOME10', 'percentage', 10, '2025-01-01T00:00:00Z', '2035-01-01T00:00:00Z'),
+  ('TAKE2', 'fixed', 200, '2025-01-01T00:00:00Z', '2035-01-01T00:00:00Z')
+ON CONFLICT (code) DO UPDATE SET
+  discount_type = EXCLUDED.discount_type,
+  discount_value = EXCLUDED.discount_value,
+  valid_from = EXCLUDED.valid_from,
+  valid_to = EXCLUDED.valid_to;

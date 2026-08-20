@@ -38,7 +38,7 @@ Database commands:
 - `npm run db:setup` applies `db/schema.sql` and then `db/seed.sql`.
 - `npm run db:seed` reapplies only the catalog seed.
 
-The seed uses `INSERT ... ON CONFLICT DO UPDATE`, making it safe to rerun. It updates the 18 known catalog records and does not remove orders.
+The seed uses `INSERT ... ON CONFLICT DO UPDATE`, making it safe to rerun. It updates the 18 known catalog records and the sample promo codes, and does not remove orders.
 
 ## Verify it
 
@@ -54,9 +54,12 @@ npm run build
 ## API and persistence
 
 - `GET /api/menu` reads the current menu and availability from PostgreSQL.
-- `POST /api/orders` accepts `{ idempotencyKey, items, payment }`, validates availability and quantities, recalculates prices server-side, persists the order, and returns a confirmation.
+- `POST /api/promos` accepts `{ code, items }`, validates the promo window, reprices the cart server-side, and returns a checkout preview.
+- `POST /api/orders` accepts `{ idempotencyKey, items, payment, promoCode? }`, validates availability, quantities, and any promo, recalculates prices server-side, persists the order, and returns a confirmation.
 
-Checkout stores money as integer cents. Order creation locks the selected catalog rows and writes the order plus its line-item snapshots in one transaction. A unique database constraint on the idempotency key prevents duplicate orders after timeouts or repeated taps. Only the test card's last four digits are persisted.
+Checkout stores money as integer cents. Discounts reduce the taxable subtotal and fixed discounts are capped at the subtotal. Order creation locks the selected catalog and promo rows, then writes the order, promo snapshot, and line-item snapshots in one transaction. A unique database constraint on the idempotency key prevents duplicate orders after timeouts or repeated taps. Only the test card's last four digits are persisted.
+
+The repeatable seed includes two currently valid sample codes: `WELCOME10` takes 10% off, and `TAKE2` takes $2.00 off.
 
 Application code lives under `src`, while database schema and seed files live under `db`. `compose.yaml` defines the database, one-shot seed, and application services.
 

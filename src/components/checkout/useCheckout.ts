@@ -10,6 +10,7 @@ import type {
   MenuCategory,
   OrderLine,
   OrderResponse,
+  PromoPreview,
 } from "./types";
 
 const initialCardNumber = "4242 4242 4242 4242";
@@ -23,6 +24,52 @@ async function requestMenu(signal?: AbortSignal): Promise<MenuItem[]> {
   return data.items;
 }
 
+async function requestPromo(
+  code: string,
+  lines: OrderLine[],
+  signal?: AbortSignal,
+): Promise<PromoPreview> {
+  const response = await fetch("/api/promos", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      code,
+      items: lines.map((line) => ({
+        menuItemId: line.id,
+        quantity: line.quantity,
+      })),
+    }),
+    signal,
+  });
+  const data: {
+    promo?: Pick<PromoPreview, "code" | "discountType" | "discountValue">;
+    subtotal?: number;
+    discount?: number;
+    tax?: number;
+    total?: number;
+    error?: string;
+  } = await response.json();
+
+  if (
+    !response.ok ||
+    !data.promo ||
+    typeof data.subtotal !== "number" ||
+    typeof data.discount !== "number" ||
+    typeof data.tax !== "number" ||
+    typeof data.total !== "number"
+  ) {
+    throw new Error(data.error || "We couldn't check that promo code.");
+  }
+
+  return {
+    ...data.promo,
+    subtotal: data.subtotal,
+    discount: data.discount,
+    tax: data.tax,
+    total: data.total,
+  };
+}
+
 export function useCheckout() {
   const [cart, setCart] = useState<Cart>({});
   const [category, setCategory] = useState<MenuCategory>("All");
@@ -31,6 +78,13 @@ export function useCheckout() {
   const [cardNumber, setCardNumber] = useState(initialCardNumber);
   const [submitting, setSubmitting] = useState(false);
   const [orderId, setOrderId] = useState("");
+  const [completedTotal, setCompletedTotal] = useState(0);
+  const [promoCode, setPromoCode] = useState("");
+  const [appliedPromo, setAppliedPromo] = useState<
+    (PromoPreview & { cartSignature: string }) | null
+  >(null);
+  const [promoError, setPromoError] = useState("");
+  const [checkingPromo, setCheckingPromo] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() =>
     crypto.randomUUID(),
   );
@@ -58,17 +112,62 @@ export function useCheckout() {
     [items, cart],
   );
   const itemCount = lines.reduce((sum, line) => sum + line.quantity, 0);
-  const totals = calculateOrder(lines);
+  const cartSignature = lines
+    .map((line) => `${line.id}:${line.quantity}`)
+    .join("|");
+  const baseTotals = calculateOrder(lines);
+  const activePromo =
+    appliedPromo?.cartSignature === cartSignature ? appliedPromo : null;
+  const promoBusy = checkingPromo || Boolean(appliedPromo && !activePromo);
+  const totals = activePromo
+    ? {
+        subtotal: activePromo.subtotal,
+        discount: activePromo.discount,
+        tax: activePromo.tax,
+        total: activePromo.total,
+      }
+    : { ...baseTotals, discount: 0 };
   const visibleItems =
     category === "All"
       ? items
       : items.filter((item) => item.category === category);
+
+  useEffect(() => {
+    const code = appliedPromo?.code;
+    if (!code || appliedPromo.cartSignature === cartSignature) return;
+
+    const controller = new AbortController();
+
+    void requestPromo(code, lines, controller.signal)
+      .then((promo) => {
+        setAppliedPromo({ ...promo, cartSignature });
+        setPromoCode(promo.code);
+        setPromoError("");
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
+        setAppliedPromo(null);
+        setPromoError(
+          error instanceof Error
+            ? error.message
+            : "We couldn't refresh that promo code.",
+        );
+      });
+
+    return () => controller.abort();
+  }, [appliedPromo, cartSignature, lines]);
 
   function loadMenu() {
     void refetchMenu();
   }
 
   function changeQuantity(id: string, delta: number) {
+    const currentQuantity = cart[id] || 0;
+    if (currentQuantity + delta <= 0 && itemCount === currentQuantity) {
+      removePromo();
+    }
     setCart((current) => ({
       ...current,
       [id]: Math.max(0, (current[id] || 0) + delta),
@@ -76,7 +175,35 @@ export function useCheckout() {
   }
 
   function removeItem(id: string) {
+    if (itemCount === (cart[id] || 0)) removePromo();
     setCart((current) => ({ ...current, [id]: 0 }));
+  }
+
+  async function applyPromo() {
+    if (promoBusy || !promoCode.trim()) return;
+
+    setPromoError("");
+    setCheckingPromo(true);
+    try {
+      const promo = await requestPromo(promoCode, lines);
+      setAppliedPromo({ ...promo, cartSignature });
+      setPromoCode(promo.code);
+    } catch (error) {
+      setAppliedPromo(null);
+      setPromoError(
+        error instanceof Error
+          ? error.message
+          : "We couldn't check that promo code.",
+      );
+    } finally {
+      setCheckingPromo(false);
+    }
+  }
+
+  function removePromo() {
+    setAppliedPromo(null);
+    setPromoCode("");
+    setPromoError("");
   }
 
   async function submitOrder() {
@@ -94,6 +221,7 @@ export function useCheckout() {
             quantity: line.quantity,
           })),
           payment: { cardNumber },
+          promoCode: activePromo?.code,
         }),
       });
       const data: OrderResponse & { error?: string } = await response.json();
@@ -105,6 +233,7 @@ export function useCheckout() {
       }
 
       setOrderId(data.order.id);
+      setCompletedTotal(data.order.total);
       setStep("success");
     } catch (error) {
       setSubmitError(
@@ -122,7 +251,12 @@ export function useCheckout() {
     setCategory("All");
     setCardNumber(initialCardNumber);
     setOrderId("");
+    setCompletedTotal(0);
     setSubmitError("");
+    setPromoCode("");
+    setAppliedPromo(null);
+    setPromoError("");
+    setCheckingPromo(false);
     setIdempotencyKey(crypto.randomUUID());
     setStep("selection");
   }
@@ -138,15 +272,23 @@ export function useCheckout() {
     cardNumber,
     submitting,
     orderId,
+    completedTotal,
     lines,
     itemCount,
+    promoCode,
+    promo: activePromo,
+    promoError,
+    checkingPromo: promoBusy,
     ...totals,
     setCategory,
     setStep,
     setCardNumber,
+    setPromoCode,
     loadMenu,
     changeQuantity,
     removeItem,
+    applyPromo,
+    removePromo,
     submitOrder,
     startNewOrder,
   };

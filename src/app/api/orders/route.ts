@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createOrder, OrderValidationError } from "@/lib/orders";
+import { isPromoCode, normalizePromoCode } from "@/lib/promos";
 
 type RequestBody = {
   items?: ({ menuItemId?: string; quantity?: number } | null)[];
   payment?: { cardNumber?: string };
   idempotencyKey?: string;
+  promoCode?: string;
 };
 
 export async function POST(request: NextRequest) {
@@ -67,11 +69,25 @@ export async function POST(request: NextRequest) {
       { status: 422 },
     );
 
+  if (
+    body.promoCode !== undefined &&
+    (typeof body.promoCode !== "string" || !isPromoCode(body.promoCode))
+  ) {
+    return NextResponse.json(
+      { error: "That promo code is invalid or expired." },
+      { status: 422 },
+    );
+  }
+
   try {
     const order = await createOrder({
       idempotencyKey: body.idempotencyKey,
       items: normalized,
       cardLast4: digits.slice(-4),
+      promoCode:
+        typeof body.promoCode === "string"
+          ? normalizePromoCode(body.promoCode)
+          : undefined,
     });
     return NextResponse.json({ order }, { status: 201 });
   } catch (error) {
