@@ -1,5 +1,5 @@
 import { money } from "./format";
-import type { OrderLine } from "./types";
+import type { OrderLine, PromoPreview } from "./types";
 import { QuantityStepper } from "./QuantityStepper";
 import { StepHeader } from "./StepHeader";
 
@@ -7,10 +7,18 @@ type ReviewStepProps = {
   lines: OrderLine[];
   itemCount: number;
   subtotal: number;
+  discount: number;
   tax: number;
   total: number;
+  promoCode: string;
+  promo: PromoPreview | null;
+  promoError: string;
+  checkingPromo: boolean;
   onBack: () => void;
   onPayment: () => void;
+  onPromoCodeChange: (value: string) => void;
+  onApplyPromo: () => void;
+  onRemovePromo: () => void;
   onQuantityChange: (id: string, delta: number) => void;
   onRemove: (id: string) => void;
 };
@@ -19,10 +27,18 @@ export function ReviewStep({
   lines,
   itemCount,
   subtotal,
+  discount,
   tax,
   total,
+  promoCode,
+  promo,
+  promoError,
+  checkingPromo,
   onBack,
   onPayment,
+  onPromoCodeChange,
+  onApplyPromo,
+  onRemovePromo,
   onQuantityChange,
   onRemove,
 }: ReviewStepProps) {
@@ -81,14 +97,89 @@ export function ReviewStep({
               ))}
             </div>
 
-            <div className="card ml-auto mt-5.5 w-full bg-base-100 p-5.5 shadow-sm sm:w-[410px]">
-              <SummaryLine label="Subtotal" value={money.format(subtotal)} />
-              <SummaryLine label="Tax" value={money.format(tax)} />
-              <div className="mt-2 flex justify-between border-t-2 border-base-300 pt-4 text-[23px] font-bold">
-                <span>Total</span>
-                <strong className="text-[29px] text-primary">
-                  {money.format(total)}
-                </strong>
+            <div className="mt-5.5 grid gap-4 sm:grid-cols-[1fr_410px] sm:items-start">
+              <div className="card bg-base-100 p-5.5 shadow-sm">
+                <h2 className="m-0 text-xl font-bold">Promo code</h2>
+                <p className="mb-4 mt-1 text-sm text-base-content/60">
+                  You can use one promo per order.
+                </p>
+
+                {promo ? (
+                  <div
+                    className="alert alert-success flex-col items-stretch gap-3 sm:flex-row sm:items-center"
+                    role="status"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <strong className="block break-all">{promo.code}</strong>
+                      <span className="text-sm">
+                        {promo.discountType === "percentage"
+                          ? `${promo.discountValue}% off`
+                          : `${money.format(promo.discountValue / 100)} off`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={onRemovePromo}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    className="flex flex-col gap-2 sm:flex-row"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      onApplyPromo();
+                    }}
+                  >
+                    <input
+                      className="input input-bordered h-12 min-w-0 flex-1 uppercase"
+                      aria-label="Promo code"
+                      autoComplete="off"
+                      maxLength={50}
+                      placeholder="Enter promo code"
+                      value={promoCode}
+                      onChange={(event) =>
+                        onPromoCodeChange(event.target.value.toUpperCase())
+                      }
+                    />
+                    <button
+                      className="btn btn-neutral h-12 font-extrabold"
+                      disabled={checkingPromo || !promoCode.trim()}
+                      type="submit"
+                    >
+                      {checkingPromo ? "Checking…" : "Apply"}
+                    </button>
+                  </form>
+                )}
+
+                {promoError && (
+                  <div className="alert alert-error mt-3" role="alert">
+                    {promoError}
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="card w-full bg-base-100 p-5.5 shadow-sm"
+                aria-live="polite"
+              >
+                <SummaryLine label="Subtotal" value={money.format(subtotal)} />
+                {promo && (
+                  <SummaryLine
+                    label={`Promo (${promo.code})`}
+                    value={`−${money.format(discount)}`}
+                    accent
+                  />
+                )}
+                <SummaryLine label="Tax" value={money.format(tax)} />
+                <div className="mt-2 flex justify-between border-t-2 border-base-300 pt-4 text-[23px] font-bold">
+                  <span>Total</span>
+                  <strong className="text-[29px] text-primary">
+                    {money.format(total)}
+                  </strong>
+                </div>
               </div>
             </div>
 
@@ -98,6 +189,7 @@ export function ReviewStep({
               </button>
               <button
                 className="btn btn-primary btn-lg font-black"
+                disabled={checkingPromo}
                 onClick={onPayment}
               >
                 Continue to payment →
@@ -121,11 +213,19 @@ export function ReviewStep({
   );
 }
 
-function SummaryLine({ label, value }: { label: string; value: string }) {
+function SummaryLine({
+  label,
+  value,
+  accent = false,
+}: {
+  label: string;
+  value: string;
+  accent?: boolean;
+}) {
   return (
     <div className="flex justify-between py-1.5">
       <span>{label}</span>
-      <strong>{value}</strong>
+      <strong className={accent ? "text-primary" : undefined}>{value}</strong>
     </div>
   );
 }

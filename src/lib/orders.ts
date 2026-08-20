@@ -1,5 +1,7 @@
 import type { PoolClient } from "pg";
 import { db } from "@/lib/db";
+import { calculateTotalsCents } from "@/lib/pricing";
+import { calculatePromoDiscountCents, findValidPromo } from "@/lib/promos";
 
 export type StoredOrder = {
   id: string;
@@ -12,8 +14,10 @@ export type StoredOrder = {
     unitPrice: number;
   }[];
   subtotal: number;
+  discount: number;
   tax: number;
   total: number;
+  promo: { code: string } | null;
   payment: { method: "card"; last4: string };
   createdAt: string;
 };
@@ -22,6 +26,7 @@ type OrderInput = {
   idempotencyKey: string;
   items: { menuItemId: string; quantity: number }[];
   cardLast4: string;
+  promoCode?: string;
 };
 
 type OrderRow = {
@@ -29,6 +34,8 @@ type OrderRow = {
   idempotency_key: string;
   status: "confirmed";
   subtotal_cents: number;
+  promo_code: string | null;
+  promo_discount_cents: number;
   tax_cents: number;
   total_cents: number;
   payment_method: "card";
@@ -66,8 +73,9 @@ async function findOrder(
 ): Promise<StoredOrder | null> {
   const orderResult = await client.query<OrderRow>(
     `
-      SELECT id, idempotency_key, status, subtotal_cents, tax_cents,
-             total_cents, payment_method, payment_last4, created_at
+      SELECT id, idempotency_key, status, subtotal_cents, promo_code,
+             promo_discount_cents, tax_cents, total_cents, payment_method,
+             payment_last4, created_at
       FROM orders
       WHERE idempotency_key = $1
     `,
@@ -97,8 +105,10 @@ async function findOrder(
       unitPrice: item.unit_price_cents / 100,
     })),
     subtotal: row.subtotal_cents / 100,
+    discount: row.promo_discount_cents / 100,
     tax: row.tax_cents / 100,
     total: row.total_cents / 100,
+    promo: row.promo_code ? { code: row.promo_code } : null,
     payment: {
       method: row.payment_method,
       last4: row.payment_last4,
@@ -168,18 +178,37 @@ export async function createOrder(input: OrderInput): Promise<StoredOrder> {
       (sum, line) => sum + line.unitPriceCents * line.quantity,
       0,
     );
-    const taxCents = Math.round(subtotalCents * 0.0825);
-    const totalCents = subtotalCents + taxCents;
     const id = `SB-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
     const createdAt = new Date();
+    const promo = input.promoCode
+      ? await findValidPromo(client, input.promoCode, createdAt, true)
+      : null;
+    if (input.promoCode && !promo) {
+      throw new OrderValidationError(
+        "That promo code is invalid or expired. Return to review and try again.",
+        422,
+      );
+    }
+    const requestedDiscountCents = promo
+      ? calculatePromoDiscountCents(
+          subtotalCents,
+          promo.discountType,
+          promo.discountValue,
+        )
+      : 0;
+    const { discountCents, taxCents, totalCents } = calculateTotalsCents(
+      subtotalCents,
+      requestedDiscountCents,
+    );
 
     const insertResult = await client.query<{ id: string }>(
       `
         INSERT INTO orders (
-          id, idempotency_key, status, subtotal_cents, tax_cents, total_cents,
-          payment_method, payment_last4, created_at
+          id, idempotency_key, status, subtotal_cents, promo_code,
+          promo_discount_cents, tax_cents, total_cents, payment_method,
+          payment_last4, created_at
         )
-        VALUES ($1, $2, 'confirmed', $3, $4, $5, 'card', $6, $7)
+        VALUES ($1, $2, 'confirmed', $3, $4, $5, $6, $7, 'card', $8, $9)
         ON CONFLICT (idempotency_key) DO NOTHING
         RETURNING id
       `,
@@ -187,6 +216,8 @@ export async function createOrder(input: OrderInput): Promise<StoredOrder> {
         id,
         input.idempotencyKey,
         subtotalCents,
+        promo?.code ?? null,
+        discountCents,
         taxCents,
         totalCents,
         input.cardLast4,
@@ -233,8 +264,10 @@ export async function createOrder(input: OrderInput): Promise<StoredOrder> {
         unitPrice: line.unitPriceCents / 100,
       })),
       subtotal: subtotalCents / 100,
+      discount: discountCents / 100,
       tax: taxCents / 100,
       total: totalCents / 100,
+      promo: promo ? { code: promo.code } : null,
       payment: { method: "card", last4: input.cardLast4 },
       createdAt: createdAt.toISOString(),
     };
